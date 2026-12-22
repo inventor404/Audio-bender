@@ -1,0 +1,204 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Audio Bender</title>
+<style>
+body{margin:0 auto;max-width:640px;padding:16px;background:#1d2440;color:#f3f0ff;font:16px system-ui,sans-serif}
+h1{margin:0 0 12px;font-size:28px}
+canvas{width:100%;height:300px;background:#11172e;border:2px solid #56608f;border-radius:6px;touch-action:none}
+button{font:inherit;padding:10px 14px;margin:4px 4px 0 0;border:2px solid #56608f;border-radius:6px;background:none;color:inherit}
+button.on{background:#ffd166;border-color:#ffd166;color:#1d2440}
+p{margin:12px 0 4px;color:#b9bfe0}
+input{max-width:100%}
+.imp{display:inline-block;padding:10px 14px;margin-bottom:8px;border-radius:6px;background:#ffd166;color:#1d2440}
+select{font:inherit;padding:6px}
+#keys button{min-width:52px}
+</style>
+<h1>Audio Bender</h1>
+<label class="imp">Import audio<input type="file" id="file" accept="audio/*" hidden></label>
+<label class="imp">From gallery<input type="file" id="gal" accept="video/*" hidden></label>
+<div>Synth <select id="wave"><option value="sine">Sine</option><option value="square">Square</option><option value="sawtooth">Saw</option><option value="triangle">Triangle</option></select></div>
+<div id="keys"></div>
+<p id="msg">Import a file, or tap a synth key.</p>
+<video id="vid" muted playsinline hidden style="width:100%;max-height:260px"></video>
+<canvas id="c"></canvas>
+<div id="presets"></div>
+<button id="sand">Sandbox</button><button id="smooth">Smooth</button><button id="clear">Clear</button>
+<p id="help">Tap a preset, or use Sandbox to draw your own bend.</p>
+<button id="play">Play</button><button id="stop">Stop</button><button id="save">Save WAV</button><button id="mp4">Save video</button>
+<script>
+const $=id=>document.getElementById(id), cv=$('c'), g=cv.getContext('2d'), R=12;
+// points are [time 0..1, pitch -12..12 semitones]
+const P={
+ 'Flat':[[0,0],[1,0]],
+ 'Rise':[[0,-7],[1,7]],
+ 'Drop':[[0,7],[1,-7]],
+ 'Tape stop':[[0,0],[.6,0],[.8,-4],[1,-12]],
+ 'Wobble':[[0,0],[.12,5],[.25,-5],[.37,5],[.5,-5],[.62,5],[.75,-5],[.87,5],[1,0]],
+ 'Chipmunk':[[0,8],[1,8]],
+ 'Deep':[[0,-7],[1,-7]]
+};
+let pts=P.Flat.map(p=>[...p]), sandbox=false, smooth=false, ac, buf, src, drag=null, moved=false, added=false;
+const ctx=()=>ac||(ac=new (window.AudioContext||window.webkitAudioContext)());
+function at(t){
+ let i=1; while(i<pts.length-1&&pts[i][0]<t)i++;
+ const [a,b]=[pts[i-1],pts[i]]; let u=(t-a[0])/(b[0]-a[0]||1);
+ u=Math.max(0,Math.min(1,u)); if(smooth)u=u*u*(3-2*u);
+ return a[1]+(b[1]-a[1])*u;
+}
+const X=t=>R+t*(cv.width-2*R), Y=s=>cv.height/2-s/12*(cv.height/2-R);
+function draw(){
+ cv.width=cv.clientWidth; cv.height=cv.clientHeight;
+ g.strokeStyle='#2c355c'; g.fillStyle='#b9bfe0'; g.font='12px system-ui';
+ for(const s of [-12,-6,0,6,12]){g.beginPath();g.moveTo(0,Y(s));g.lineTo(cv.width,Y(s));g.stroke()}
+ g.fillText('higher',4,24); g.fillText('normal',4,Y(0)-4); g.fillText('lower',4,cv.height-16);
+ g.strokeStyle='#ffd166'; g.lineWidth=3; g.beginPath();
+ for(let i=0;i<=300;i++){const t=i/300; g.lineTo(X(t),Y(at(t)))}
+ if(!smooth){g.beginPath();pts.forEach(p=>g.lineTo(X(p[0]),Y(p[1])))}
+ g.stroke();
+ if(sandbox){g.fillStyle='#fff';for(const p of pts){g.beginPath();g.arc(X(p[0]),Y(p[1]),8,0,7);g.fill()}}
+}
+function pos(e){
+ const r=cv.getBoundingClientRect();
+ return [Math.max(0,Math.min(1,(e.clientX-r.left-R)/(r.width-2*R))),
+  Math.max(-12,Math.min(12,(r.height/2-(e.clientY-r.top))/(r.height/2-R)*12))];
+}
+cv.onpointerdown=e=>{
+ if(!sandbox)return;
+ const [t,s]=pos(e); cv.setPointerCapture(e.pointerId); moved=added=false;
+ drag=pts.find(p=>Math.hypot(X(p[0])-X(t),Y(p[1])-Y(s))<22);
+ if(!drag){drag=[t,s];added=true;pts.push(drag);pts.sort((a,b)=>a[0]-b[0])}
+ draw();
+};
+cv.onpointermove=e=>{
+ if(!drag)return;
+ const [t,s]=pos(e), i=pts.indexOf(drag);
+ if(!moved&&Math.hypot(X(t)-X(drag[0]),Y(s)-Y(drag[1]))<6)return;
+ moved=true;
+ if(i>0&&i<pts.length-1)drag[0]=Math.max(pts[i-1][0],Math.min(pts[i+1][0],t));
+ drag[1]=s; draw();
+};
+cv.onpointerup=()=>{
+ const i=pts.indexOf(drag);
+ if(drag&&!moved&&!added&&i>0&&i<pts.length-1)pts.splice(i,1);
+ drag=null; draw();
+};
+cv.onpointercancel=()=>drag=null;
+function mark(name){for(const b of $('presets').children)b.className=b.textContent===name?'on':''}
+for(const name in P){
+ const b=document.createElement('button'); b.textContent=name;
+ b.onclick=()=>{pts=P[name].map(p=>[...p]);mark(name);draw()};
+ $('presets').append(b);
+}
+$('sand').onclick=e=>{
+ sandbox=!sandbox; e.target.className=sandbox?'on':'';
+ $('help').textContent=sandbox?'Tap to add a point, drag to move it, tap a point to remove it.':'Tap a preset, or use Sandbox to draw your own bend.';
+ mark(''); draw();
+};
+$('smooth').onclick=e=>{smooth=!smooth;e.target.className=smooth?'on':'';draw()};
+$('clear').onclick=()=>{pts=P.Flat.map(p=>[...p]);mark('Flat');draw()};
+let hz=261.63;
+function tone(){
+ const c=ctx(), r=c.sampleRate, b=c.createBuffer(1,r*3,r), d=b.getChannelData(0), w=$('wave').value;
+ const vol=w==='square'||w==='sawtooth'?.15:.3;
+ for(let i=0;i<d.length;i++){
+  const p=(hz*i/r)%1;
+  const v=w==='sine'?Math.sin(2*Math.PI*p):w==='square'?(p<.5?1:-1):w==='sawtooth'?2*p-1:1-4*Math.abs(p-.5);
+  d[i]=v*vol*Math.min(1,i/(r*.02),(d.length-i)/(r*.2));
+ }
+ return b;
+}
+$('file').onchange=async e=>{
+ const f=e.target.files[0]; if(!f)return;
+ stop(); clearVid();
+ if(f.type.startsWith('video')){vid.src=URL.createObjectURL(f);vid.hidden=false}
+ try{buf=await ctx().decodeAudioData(await f.arrayBuffer());$('msg').textContent=f.name+' is loaded.'}
+ catch{$('msg').textContent='That file could not be read. Try an MP3, WAV or MP4 with sound.'}
+};
+function bend(){
+ const c=ctx(), s=buf||tone(), n=s.length, out=[];
+ const ch=Array.from({length:s.numberOfChannels},(_,k)=>s.getChannelData(k));
+ ch.forEach(()=>out.push([]));
+ map=[];
+ for(let x=0;x<n-1;x+=2**(at(x/n)/12)){
+  if(out[0].length%512===0)map.push(x/s.sampleRate);
+  const i=Math.floor(x), f=x-i;
+  ch.forEach((d,k)=>out[k].push(d[i]*(1-f)+d[i+1]*f));
+ }
+ const b=c.createBuffer(ch.length,out[0].length,s.sampleRate);
+ out.forEach((d,k)=>b.getChannelData(k).set(d));
+ return b;
+}
+const vid=$('vid'); let map=[], raf, rec;
+function clearVid(){vid.removeAttribute('src');vid.load();vid.hidden=true;$('gal').value=''}
+function stop(){
+ cancelAnimationFrame(raf); vid.pause();
+ if(rec){const r=rec;rec=null;r.stop()}
+ if(src){src.onended=null;src.stop();src=null}
+}
+function start(extra){
+ stop(); ctx().resume();
+ const b=bend(), m=map; src=ac.createBufferSource(); src.buffer=b; src.connect(ac.destination);
+ if(extra)src.connect(extra);
+ src.onended=stop;
+ const t0=ac.currentTime+.1; src.start(t0);
+ if(vid.hidden)return;
+ vid.currentTime=0;
+ const dur=buf.duration, step=()=>{
+  const t=ac.currentTime-t0;
+  if(t>=0){
+   const want=m[Math.min(m.length-1,Math.floor(t*b.sampleRate/512))];
+   vid.playbackRate=Math.max(.5,Math.min(2,2**(at(want/dur)/12)));
+   if(Math.abs(vid.currentTime-want)>.3)vid.currentTime=want;
+   if(vid.paused&&!vid.ended)vid.play();
+  }
+  raf=requestAnimationFrame(step);
+ };
+ step();
+}
+$('stop').onclick=stop;
+$('play').onclick=()=>start();
+$('mp4').onclick=()=>{
+ const say=t=>$('msg').textContent=t;
+ if(vid.hidden||!vid.videoWidth)return say('Pick a video with From gallery first.');
+ if(!window.MediaRecorder||!HTMLCanvasElement.prototype.captureStream)return say('This browser cannot save video. Try Chrome.');
+ stop();
+ const cn=document.createElement('canvas'), k=Math.min(1,1280/Math.max(vid.videoWidth,vid.videoHeight));
+ cn.width=Math.round(vid.videoWidth*k/2)*2; cn.height=Math.round(vid.videoHeight*k/2)*2;
+ const x=cn.getContext('2d'), dest=ctx().createMediaStreamDestination();
+ const stream=cn.captureStream(30); stream.addTrack(dest.stream.getAudioTracks()[0]);
+ const type=MediaRecorder.isTypeSupported('video/mp4')?'video/mp4':'video/webm';
+ const r=new MediaRecorder(stream,{mimeType:type}), parts=[];
+ let on=true;
+ const paint=()=>{if(on){x.drawImage(vid,0,0,cn.width,cn.height);requestAnimationFrame(paint)}};
+ r.ondataavailable=e=>parts.push(e.data);
+ r.onstop=()=>{
+  on=false;
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob(parts,{type}));a.download='bent.'+type.split('/')[1];a.click();
+  say('Video saved as '+a.download+'.');
+ };
+ start(dest); paint(); r.start(); rec=r;
+ say('Recording. Keep this screen open until it finishes.');
+};
+$('save').onclick=()=>{
+ const b=bend(), ch=b.numberOfChannels, size=b.length*ch*2, v=new DataView(new ArrayBuffer(44+size));
+ const str=(o,s)=>[...s].forEach((c,i)=>v.setUint8(o+i,c.charCodeAt(0)));
+ str(0,'RIFF');v.setUint32(4,36+size,true);str(8,'WAVEfmt ');v.setUint32(16,16,true);
+ v.setUint16(20,1,true);v.setUint16(22,ch,true);v.setUint32(24,b.sampleRate,true);
+ v.setUint32(28,b.sampleRate*ch*2,true);v.setUint16(32,ch*2,true);v.setUint16(34,16,true);
+ str(36,'data');v.setUint32(40,size,true);
+ const d=Array.from({length:ch},(_,k)=>b.getChannelData(k));
+ for(let i=0,o=44;i<b.length;i++)for(let k=0;k<ch;k++,o+=2)v.setInt16(o,Math.max(-1,Math.min(1,d[k][i]))*32767,true);
+ const a=document.createElement('a');
+ a.href=URL.createObjectURL(new Blob([v],{type:'audio/wav'}));a.download='bent.wav';a.click();
+};
+[['C',261.63],['D',293.66],['E',329.63],['F',349.23],['G',392],['A',440],['B',493.88],['C2',523.25]].forEach(([n,f])=>{
+ const k=document.createElement('button'); k.textContent=n;
+ k.onclick=()=>{hz=f;clearVid();buf=null;$('file').value='';$('msg').textContent='Synth note '+n+' is loaded.';$('play').click()};
+ $('keys').append(k);
+});
+$('wave').onchange=()=>{stop();clearVid();buf=null;$('file').value='';$('msg').textContent='Synth is loaded.'};
+$('gal').onchange=$('file').onchange;
+onresize=draw; mark('Flat'); draw();
+</script>
